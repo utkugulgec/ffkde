@@ -9,17 +9,43 @@ MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)
     , ui(new Ui::MainWindow)
     , ffmpegProcess(new QProcess(this))
+    , mediaPlayer(new QMediaPlayer(this))
+    , videoWidget(new QVideoWidget(this))
 {
     ui->setupUi(this);
     ui->progressBar->setValue(0);
 
-    // Buttons
+    // ---------------- Video Preview Setup ----------------
+    // Place the videoWidget inside a placeholder QWidget
+    QVBoxLayout *layout = new QVBoxLayout(ui->videoPlaceholder);
+    layout->setContentsMargins(0, 0, 0, 0);  // remove spacing
+    layout->addWidget(videoWidget);
+
+    // Setup media player
+    QAudioOutput *audioOutput = new QAudioOutput(this);
+    mediaPlayer->setAudioOutput(audioOutput);
+    mediaPlayer->setVideoOutput(videoWidget);
+
+    // Connect playback buttons
+    connect(ui->btnPlay,  &QPushButton::clicked, this, &MainWindow::playVideo);
+    connect(ui->btnPause, &QPushButton::clicked, this, &MainWindow::pauseVideo);
+    connect(ui->btnStop,  &QPushButton::clicked, this, &MainWindow::stopVideo);
+
+    // Connect slider to mediaPlayer position
+    connect(mediaPlayer, &QMediaPlayer::positionChanged, this, &MainWindow::updatePosition);
+    connect(mediaPlayer, &QMediaPlayer::durationChanged, [this](qint64 dur){
+        ui->sliderVideo->setMaximum(static_cast<int>(dur));
+    });
+    connect(ui->sliderVideo, &QSlider::sliderMoved, this, &MainWindow::setPosition);
+
+    // ---------------- Conversion Buttons ----------------
     connect(ui->btnSelFile, &QPushButton::clicked, this, &MainWindow::selectInputFile);
     connect(ui->btnConvert, &QPushButton::clicked, this, &MainWindow::startConversion);
+    connect(ui->btnCancel,  &QPushButton::clicked, this, &MainWindow::stopConversion);
 
     // FFmpeg process signals
-    connect(ffmpegProcess, &QProcess::readyReadStandardOutput, this, &MainWindow::readProgressOutput); // progress
-    connect(ffmpegProcess, &QProcess::readyReadStandardError, this, &MainWindow::readProcessOutput);   // logs
+    connect(ffmpegProcess, &QProcess::readyReadStandardOutput, this, &MainWindow::readProgressOutput);
+    connect(ffmpegProcess, &QProcess::readyReadStandardError, this, &MainWindow::readProcessOutput);
     connect(ffmpegProcess, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
             this, &MainWindow::processFinished);
 }
@@ -76,6 +102,15 @@ void MainWindow::startConversion()
     ffmpegProcess->start("ffmpeg", arguments);
 }
 
+void MainWindow::stopConversion()
+{
+    if (ffmpegProcess->state() == QProcess::Running) {
+        ffmpegProcess->kill();   // or ffmpegProcess->terminate();
+        ui->txtLog->append("❌ Conversion cancelled by user.");
+        ui->progressBar->setValue(0);
+    }
+}
+
 void MainWindow::readProcessOutput()
 {
     QByteArray errorOutput = ffmpegProcess->readAllStandardError();
@@ -110,3 +145,19 @@ void MainWindow::processFinished(int exitCode, QProcess::ExitStatus status)
         ui->txtLog->append("❌ Conversion failed.");
     }
 }
+
+void MainWindow::playVideo()
+{
+    if (!inputFilePath.isEmpty()) {
+        mediaPlayer->setSource(QUrl::fromLocalFile(inputFilePath));
+        mediaPlayer->play();
+    }
+}
+
+void MainWindow::pauseVideo() { mediaPlayer->pause(); }
+
+void MainWindow::stopVideo()  { mediaPlayer->stop(); }
+
+void MainWindow::updatePosition(qint64 pos) { ui->sliderVideo->setValue(static_cast<int>(pos)); }
+
+void MainWindow::setPosition(int pos) { mediaPlayer->setPosition(pos); }
